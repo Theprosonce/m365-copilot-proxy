@@ -44,7 +44,6 @@ _FRAME = _CFG["frame"]
 # Overridable per-client via Settings/config.ini (recv_timeout / open_timeout).
 _RECV_TIMEOUT = 90
 _OPEN_TIMEOUT = 30
-MAX_SUBSTRATE_SEND_CHARS = 500_000
 
 
 _SUBSTRATE_QUEUES: dict[asyncio.AbstractEventLoop, asyncio.Queue[object]] = {}
@@ -132,7 +131,6 @@ class SubstrateCopilotClient:
         open_timeout: int = _OPEN_TIMEOUT,
         disable_memory: bool = True,
         concurrency_limit: int = 2,
-        truncation_before_sending: bool = True,
     ):
         if not access_token:
             raise SubstrateCopilotError(
@@ -162,7 +160,6 @@ class SubstrateCopilotClient:
         self._oid: str = claims["oid"]
         self._tid: str = claims["tid"]
         self._concurrency_limit = concurrency_limit
-        self._truncation_before_sending = truncation_before_sending
 
     def _ws_url(self, conv_id: str, session_id: str, req_id: str) -> str:
         token = quote(self._token, safe="")
@@ -390,9 +387,7 @@ class SubstrateCopilotClient:
                 )
                 await asyncio.wait_for(ws.recv(), timeout=self._recv_timeout)
                 t_nego = time.perf_counter()
-                sent_text = _truncate_substrate_text(
-                    text, self._truncation_before_sending
-                )
+                sent_text = text
                 print(f"-> SENT:\n{sent_text}", flush=True)
                 await ws.send(
                     self._chat_invoke(
@@ -485,12 +480,6 @@ class SubstrateCopilotClient:
         ):
             chunks.append(chunk)
         return "".join(chunks)
-
-
-def _truncate_substrate_text(text: str, enabled: bool = True) -> str:
-    if not enabled:
-        return text
-    return text[:MAX_SUBSTRATE_SEND_CHARS]
 
 
 def _combine_text(prompt: str, context: list[str]) -> str:

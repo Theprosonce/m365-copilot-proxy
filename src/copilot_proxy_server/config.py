@@ -70,8 +70,6 @@ open_timeout = 30
 # Concurrency limit for substrate requests (0 or negative -> no limit)
 substrate_concurrency_limit = 2
 
-# Truncate prompt/context before sending to substrate
-truncation_before_sending = true
 
 # Debug and timing options
 debug = false
@@ -244,9 +242,6 @@ class Settings(BaseSettings):
     open_timeout: int = Field(default=30)
     # Concurrency limit for substrate requests (0 or negative -> no limit)
     substrate_concurrency_limit: int = Field(default=2)
-    # True -> cap the combined prompt/context before sending to substrate.
-    # False -> send the full combined text without pre-send truncation.
-    truncation_before_sending: bool = Field(default=True)
     session_id: str = Field(default="")
     conversation_id: str = Field(default="")
     session_salt: str = Field(default="")

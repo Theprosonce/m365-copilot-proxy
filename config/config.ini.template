@@ -36,8 +36,6 @@ open_timeout = 30
 # 0 or negative disables the limit.
 substrate_concurrency_limit = 2
 
-# Truncate prompt/context before sending to substrate
-truncation_before_sending = true
 
 # Debug and timing options
 debug = false

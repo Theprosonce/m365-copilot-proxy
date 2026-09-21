@@ -24,10 +24,8 @@ from copilot_proxy_server.session_store import (
     PersistentSessionStore,
 )
 from copilot_proxy_server.substrate_client import (
-    MAX_SUBSTRATE_SEND_CHARS,
     SubstrateCopilotClient,
     _combine_text,
-    _truncate_substrate_text,
     resolve_tone,
 )
 from copilot_proxy_server.translator import (
@@ -557,27 +555,10 @@ def test_combine_text_sends_tool_continuation_directly() -> None:
     assert "Reference context" not in out
 
 
-def test_truncate_substrate_text_leaves_short_and_exact_limit_unchanged() -> None:
-    short = "x" * 10
-    exact = "x" * MAX_SUBSTRATE_SEND_CHARS
+def test_combine_text_preserves_large_prompt_without_truncation() -> None:
+    prompt = "x" * 500_001
 
-    assert _truncate_substrate_text(short) == short
-    assert _truncate_substrate_text(exact) == exact
-
-
-def test_truncate_substrate_text_caps_over_limit() -> None:
-    over = "x" * (MAX_SUBSTRATE_SEND_CHARS + 1)
-
-    truncated = _truncate_substrate_text(over)
-
-    assert len(truncated) == MAX_SUBSTRATE_SEND_CHARS
-    assert truncated == over[:MAX_SUBSTRATE_SEND_CHARS]
-
-
-def test_truncate_substrate_text_can_be_disabled() -> None:
-    over = "x" * (MAX_SUBSTRATE_SEND_CHARS + 1)
-
-    assert _truncate_substrate_text(over, enabled=False) == over
+    assert _combine_text(prompt, []) == prompt
 
 
 # --- session store CRUD + SQLite persistence ---
