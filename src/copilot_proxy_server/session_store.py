@@ -24,6 +24,8 @@ class PersistentSession:
     created_at: float = field(default_factory=time.time)
     last_used: float = field(default_factory=time.time)
     label: str = ""
+    goal: str = ""
+    tasks: list[str] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     process_initialized: bool = False
 

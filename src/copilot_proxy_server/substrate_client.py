@@ -161,6 +161,21 @@ class SubstrateCopilotClient:
         self._tid: str = claims["tid"]
         self._concurrency_limit = concurrency_limit
 
+    async def send(
+        self,
+        transport: Any,
+        message: str,
+        *,
+        display_message: str | None = None,
+        method: str = "send",
+        **kwargs: Any,
+    ) -> Any:
+        """Send one WebSocket or HTTP message through the Substrate entry point."""
+        shown = message if display_message is None else display_message
+        print(f"-> SENT:\n{shown}", flush=True)
+        sender = getattr(transport, method)
+        return await sender(message, **kwargs)
+
     def _ws_url(self, conv_id: str, session_id: str, req_id: str) -> str:
         token = quote(self._token, safe="")
         session_key = uuid.uuid4().hex
@@ -303,7 +318,14 @@ class SubstrateCopilotClient:
             "Origin": _ORIGIN,
         }
         client = get_shared_httpx_client()
-        resp = await client.post(_UPLOAD_URL, files=form, headers=headers)
+        resp = await self.send(
+            client,
+            _UPLOAD_URL,
+            method="post",
+            display_message=f"POST {_UPLOAD_URL} UploadImage",
+            files=form,
+            headers=headers,
+        )
         resp.raise_for_status()
         body: UploadFileResponse = resp.json()
         doc_id = body.get("docId")
@@ -382,14 +404,15 @@ class SubstrateCopilotClient:
                 ) as ws
             ):
                 t_conn = time.perf_counter()
-                await ws.send(
-                    json.dumps({"protocol": "json", "version": 1}) + SIGNALR_SEP
+                await self.send(
+                    ws,
+                    json.dumps({"protocol": "json", "version": 1}) + SIGNALR_SEP,
                 )
                 await asyncio.wait_for(ws.recv(), timeout=self._recv_timeout)
                 t_nego = time.perf_counter()
                 sent_text = text
-                print(f"-> SENT:\n{sent_text}", flush=True)
-                await ws.send(
+                await self.send(
+                    ws,
                     self._chat_invoke(
                         sent_text,
                         conv_id,
@@ -398,7 +421,8 @@ class SubstrateCopilotClient:
                         is_start_of_session,
                         tone,
                         annotations=annotations or None,
-                    )
+                    ),
+                    display_message=sent_text,
                 )
                 t_sent = time.perf_counter()
                 fallback_text = ""

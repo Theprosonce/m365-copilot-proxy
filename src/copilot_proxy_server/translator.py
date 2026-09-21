@@ -126,6 +126,12 @@ When you need a tool, output exactly this text block and nothing else, then stop
 
 EXT_TOOL: [{"name":"ToolName","arguments":{}}] :END_EXT_TOOL
 
+Middleware-only tools use the alternate suffix and do not require a callable function:
+EXT_TOOL: [{"special_list":""}] :EXT_TOOL_END
+EXT_TOOL: [{"goal":"sentence"}] :EXT_TOOL_END
+EXT_TOOL: [{"m_tasks":[["add","task1"],["rm","task2"]]}] :EXT_TOOL_END
+Use special_list first to retrieve their schemas. Goal and tasks are automatically included in middleware results.
+
 For multiple independent calls, put several JSON objects in the single array. `arguments` is always a JSON object matching the tool's parameters. Only call functions that are listed as callable; never invent tool names. Never simulate execution, and never claim a file, value, or check is unavailable until a tool call has actually returned.
 
 Tool results arrive on the next turn as:

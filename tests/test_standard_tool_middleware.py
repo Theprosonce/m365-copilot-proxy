@@ -14,6 +14,7 @@ from copilot_proxy_server.middleware.adapters import (
 )
 from copilot_proxy_server.middleware.models import StandardFunctionCall, StandardToolCall
 from copilot_proxy_server.middleware.pipeline import ToolMiddlewarePipeline
+from copilot_proxy_server.substrate_client import SubstrateCopilotError
 
 
 def test_openai_tools_round_trip_preserves_response_shape() -> None:
@@ -209,6 +210,67 @@ def test_ext_tool_failure_is_retried_upstream_before_returning() -> None:
     assert client.prompts[0].startswith("EXT_TOOL_FAILURE:")
     assert calls is not None
     assert calls[0].id == "call_fixed"
+
+
+def test_special_list_uses_new_suffix_and_returns_schema() -> None:
+    pipeline = ToolMiddlewarePipeline(Settings(access_token="fake"))
+    calls, text = pipeline.tool_calls_from_text(
+        'EXT_TOOL: [{"special_list":""}] :EXT_TOOL_END'
+    )
+
+    assert calls is None
+    assert text.startswith("SPECIAL_TOOL_OUTPUT:")
+
+
+def test_special_goal_and_tasks_mutate_session() -> None:
+    pipeline = ToolMiddlewarePipeline(Settings(access_token="fake"))
+    session = type("Session", (), {"goal": "", "tasks": []})()
+    items = [
+        {"goal": "Ship middleware"},
+        {"m_tasks": [["add", "write tests"], ["add", "write tests"], ["add", "document"], ["rm", "document"]]},
+    ]
+
+    output = pipeline._execute_special_items(items, session)
+
+    assert session.goal == "Ship middleware"
+    assert session.tasks == ["write tests"]
+    assert "Goal: Ship middleware" in output
+    assert "- write tests" in output
+
+
+def test_special_tools_cannot_mix_with_normal_calls() -> None:
+    pipeline = ToolMiddlewarePipeline(Settings(access_token="fake"))
+    calls, text = pipeline.tool_calls_from_text(
+        'EXT_TOOL: [{"goal":"x"},{"name":"Read","arguments":{}}] :EXT_TOOL_END'
+    )
+
+    assert calls is None
+    assert text.startswith("EXT_TOOL_FAILURE:")
+
+
+def test_repeated_malformed_tool_output_never_leaks_failure_to_client() -> None:
+    pipeline = ToolMiddlewarePipeline(Settings(access_token="fake"))
+    malformed = 'EXT_TOOL: [{"name":"Read","arguments":"not-json"}] :END_EXT_TOOL'
+
+    class Client:
+        def __init__(self) -> None:
+            self.prompts = []
+
+        async def chat(self, prompt, additional_context, session, tone, images):
+            self.prompts.append(prompt)
+            return malformed
+
+    client = Client()
+    try:
+        asyncio.run(pipeline.tool_calls_with_failure_retry(malformed, client))
+    except SubstrateCopilotError as exc:
+        assert "EXT_TOOL_FAILURE" not in str(exc)
+        assert "valid middleware response" in str(exc)
+    else:
+        raise AssertionError("expected malformed correction exhaustion to raise")
+
+    assert len(client.prompts) == 3
+    assert all(prompt.startswith("EXT_TOOL_FAILURE:") for prompt in client.prompts)
 
 
 def test_non_tool_call_text_passes_through() -> None:

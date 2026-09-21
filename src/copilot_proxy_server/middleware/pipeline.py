@@ -5,6 +5,7 @@ import uuid
 from typing import Any
 
 from copilot_proxy_server.models import AnthropicMessagesRequest, OpenAIChatRequest, ToolCall
+from copilot_proxy_server.substrate_client import SubstrateCopilotError
 from .adapters import (
     anthropic_tools_to_standard,
     openai_functions_to_standard,
@@ -16,7 +17,18 @@ from .adapters import (
 from .models import StandardFunctionCall, StandardToolCall
 
 _TOOL_CALL_PREFIX = "EXT_TOOL:"
-_TOOL_CALL_SUFFIX = ":END_EXT_TOOL"
+_TOOL_CALL_SUFFIXES = (":EXT_TOOL_END", ":END_EXT_TOOL")
+
+_SPECIAL_LIST = """Special middleware tools:
+- {"special_list":""}
+  Lists these schemas.
+- {"goal":"sentence"}
+  Replaces the current goal. Use an empty sentence to clear it.
+- {"m_tasks":[["add","task1"],["rm","task2"]]}
+  Adds or removes ordered tasks. Adding an existing task is idempotent; removal is exact.
+
+Format:
+EXT_TOOL: [{"special_list":""}] :EXT_TOOL_END"""
 
 
 class ToolMiddlewarePipeline:
@@ -92,13 +104,22 @@ class ToolMiddlewarePipeline:
         if start == -1:
             return None, text
 
-        end = text.rfind(_TOOL_CALL_SUFFIX)
-        if end == -1:
+        suffix_positions = [
+            (text.rfind(suffix), suffix)
+            for suffix in _TOOL_CALL_SUFFIXES
+            if text.rfind(suffix) != -1
+        ]
+        if not suffix_positions:
             return None, text
+        end, _suffix = max(suffix_positions, key=lambda item: item[0])
 
         inner = text[start + len(_TOOL_CALL_PREFIX):end].strip()
         try:
             items = self._loads_tool_calls(inner)
+            if any(self._is_special_item(item) for item in items):
+                if not all(self._is_special_item(item) for item in items):
+                    raise ValueError("special middleware tools cannot be mixed with normal tool calls")
+                return None, "SPECIAL_TOOL_OUTPUT: pending session execution"
             calls = [self._tool_call_from_item(item) for item in items]
         except ValueError as exc:
             return None, f"EXT_TOOL_FAILURE: {exc}. Fix the payload and resend the complete EXT_TOOL block."
@@ -113,11 +134,27 @@ class ToolMiddlewarePipeline:
         tone: str = "Magic",
         images: Any = None,
     ) -> tuple[list[ToolCall] | None, str]:
-        calls, text = self.tool_calls_from_text(text)
-        if text.startswith("EXT_TOOL_FAILURE:"):
-            text = await client.chat(text, [], session, tone, images)
-            calls, text = self.tool_calls_from_text(text)
-        return calls, text
+        for _attempt in range(3):
+            calls, parsed = self.tool_calls_from_text(text)
+            if calls:
+                return calls, parsed
+            if parsed.startswith("EXT_TOOL_FAILURE:"):
+                text = await client.chat(parsed, [], session, tone, images)
+                continue
+            if parsed.startswith("SPECIAL_TOOL_OUTPUT:"):
+                payload_start = text.find(_TOOL_CALL_PREFIX) + len(_TOOL_CALL_PREFIX)
+                suffix_positions = [
+                    text.rfind(suffix) for suffix in _TOOL_CALL_SUFFIXES
+                    if text.rfind(suffix) != -1
+                ]
+                items = self._loads_tool_calls(text[payload_start:max(suffix_positions)].strip())
+                result = self._execute_special_items(items, session)
+                text = await client.chat(result, [], session, tone, images)
+                continue
+            return None, parsed
+        raise SubstrateCopilotError(
+            "Substrate could not produce a valid middleware response after correction attempts."
+        )
 
     def anthropic_content_from_tool_calls(
         self, calls: list[ToolCall] | None, text: str
@@ -135,6 +172,55 @@ class ToolMiddlewarePipeline:
                 }
             )
         return content
+
+    def _is_special_item(self, item: dict[str, Any]) -> bool:
+        return len(item) == 1 and next(iter(item), None) in {"special_list", "goal", "m_tasks"}
+
+    def _state_text(self, session: Any) -> str:
+        goal = getattr(session, "goal", "") if session is not None else ""
+        tasks = list(getattr(session, "tasks", [])) if session is not None else []
+        lines = [f"Goal: {goal or '(not set)'}", "Tasks:"]
+        lines.extend(f"- {task}" for task in tasks)
+        if not tasks:
+            lines.append("- (none)")
+        return "\n".join(lines)
+
+    def _execute_special_items(self, items: list[dict[str, Any]], session: Any) -> str:
+        outputs: list[str] = []
+        for item in items:
+            if "special_list" in item:
+                outputs.append(_SPECIAL_LIST)
+                continue
+            if session is None:
+                return "SPECIAL_TOOL_OUTPUT: pending session execution"
+            if "goal" in item:
+                value = item["goal"]
+                if not isinstance(value, str):
+                    raise ValueError("goal must be a string")
+                session.goal = value.strip()
+                outputs.append("Goal updated.")
+                continue
+            operations = item["m_tasks"]
+            if not isinstance(operations, list):
+                raise ValueError("m_tasks must be an array of [operation, task] pairs")
+            for operation in operations:
+                if not isinstance(operation, list) or len(operation) != 2:
+                    raise ValueError("each m_tasks entry must be [operation, task]")
+                action, task = operation
+                if action not in {"add", "rm"} or not isinstance(task, str) or not task.strip():
+                    raise ValueError("task operations require add/rm and a non-empty task string")
+                task = task.strip()
+                if action == "add" and task not in session.tasks:
+                    session.tasks.append(task)
+                elif action == "rm" and task in session.tasks:
+                    session.tasks.remove(task)
+            outputs.append("Tasks updated.")
+        return "EXT_TOOL_OUTPUT:\n" + self._state_text(session) + "\n\n" + "\n".join(outputs)
+
+    def state_prefix(self, session: Any) -> str:
+        if session is None or not (getattr(session, "goal", "") or getattr(session, "tasks", [])):
+            return ""
+        return self._state_text(session)
 
     def _loads_tool_calls(self, payload: str) -> list[dict[str, Any]]:
         try:
