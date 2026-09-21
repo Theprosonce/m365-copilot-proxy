@@ -32,6 +32,12 @@ def flatten_content(content: str | list[ContentPart] | None) -> str:
     return "".join(part.text or "" for part in content if part.type == "text")
 
 
+def _normalized_tool_result(content: Any) -> str:
+    """Preserve tool evidence and make contentless results explicit."""
+    text = _tool_result_text(content).strip()
+    return text or "Tool completed with no textual output."
+
+
 def _mime_to_ext(mime: str) -> str:
     ext = (mime or "").lower().split("/")[-1].split(";")[0].strip()
     return {"jpeg": "jpg"}.get(ext, ext) or "png"
@@ -189,7 +195,9 @@ def translate_openai_request(request: OpenAIChatRequest, settings: Settings | No
                 transcript_lines.append(f"Assistant: {text}")
         elif message.role == "tool":
             ref = message.name or message.tool_call_id or "tool"
-            tool_result_lines.append(f"EXT_TOOL_OUTPUT: [{ref}] {text}")
+            tool_result_lines.append(
+                f"EXT_TOOL_OUTPUT: [{ref}] {_normalized_tool_result(message.content)}"
+            )
         else:  # user
             if text:
                 transcript_lines.append(f"User: {text}")
@@ -218,9 +226,10 @@ def translate_openai_request(request: OpenAIChatRequest, settings: Settings | No
         for message in reversed(request.messages):
             if message.role != "tool":
                 break
-            text = flatten_content(message.content).strip()
             ref = message.name or message.tool_call_id or "tool"
-            current_tool_results.append(f"EXT_TOOL_OUTPUT: [{ref}] {text}")
+            current_tool_results.append(
+                f"EXT_TOOL_OUTPUT: [{ref}] {_normalized_tool_result(message.content)}"
+            )
         tool_result_lines = list(reversed(current_tool_results))
     else:
         tool_result_lines = []
@@ -378,7 +387,7 @@ def translate_anthropic_request(
             elif part.type == "tool_result":
                 ref = part.tool_use_id or "tool"
                 tool_result_lines.append(
-                    f"EXT_TOOL_OUTPUT: [{ref}] {_tool_result_text(part.content)}"
+                    f"EXT_TOOL_OUTPUT: [{ref}] {_normalized_tool_result(part.content)}"
                 )
         if role == "user" and user_text_parts:
             last_user_text = "\n".join(user_text_parts)
@@ -388,7 +397,7 @@ def translate_anthropic_request(
         tool_result_lines = []
     else:
         tool_result_lines = [
-            f"EXT_TOOL_OUTPUT: [{part.tool_use_id or 'tool'}] {_tool_result_text(part.content)}"
+            f"EXT_TOOL_OUTPUT: [{part.tool_use_id or 'tool'}] {_normalized_tool_result(part.content)}"
             for part in last.content
             if part.type == "tool_result"
         ]

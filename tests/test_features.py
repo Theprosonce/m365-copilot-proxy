@@ -493,6 +493,48 @@ def test_persistent_tool_loop_never_replays_bootstrap_or_prior_results() -> None
     assert _trim_history([bootstrap], session) == []
 
 
+def test_empty_openai_tool_result_is_made_explicit() -> None:
+    translated = translate_openai_request(
+        OpenAIChatRequest(
+            model="m365-opus",
+            messages=[
+                OpenAIMessage(role="user", content="run it"),
+                OpenAIMessage(role="tool", content=None, tool_call_id="call-empty"),
+            ],
+        )
+    )
+
+    assert translated.prompt == (
+        "EXT_TOOL_OUTPUT: [call-empty] Tool completed with no textual output."
+    )
+
+
+def test_empty_anthropic_tool_result_is_made_explicit() -> None:
+    translated = translate_anthropic_request(
+        AnthropicMessagesRequest.model_validate(
+            {
+                "model": "m365-opus",
+                "messages": [
+                    {"role": "user", "content": "run it"},
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": "tool-empty",
+                                "content": [],
+                            }
+                        ],
+                    },
+                ],
+            }
+        )
+    )
+
+    expected = "EXT_TOOL_OUTPUT: [tool-empty] Tool completed with no textual output."
+    assert any(expected in context for context in translated.additional_context)
+
+
 def test_disable_history_replay_forwards_only_trailing_openai_tool_results() -> None:
     translated = translate_openai_request(
         OpenAIChatRequest(

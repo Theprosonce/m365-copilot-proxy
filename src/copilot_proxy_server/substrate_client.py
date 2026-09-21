@@ -172,6 +172,8 @@ class SubstrateCopilotClient:
     ) -> Any:
         """Send one WebSocket or HTTP message through the Substrate entry point."""
         shown = message if display_message is None else display_message
+        if not shown.strip():
+            raise SubstrateCopilotError("Refusing to send an empty message to Substrate.")
         print(f"-> SENT:\n{shown}", flush=True)
         sender = getattr(transport, method)
         return await sender(message, **kwargs)
@@ -275,6 +277,8 @@ class SubstrateCopilotClient:
         images: list[ExtractedImage] | None = None,
     ) -> AsyncIterator[str]:
         text = _combine_text(prompt, additional_context)
+        if not text.strip():
+            raise SubstrateCopilotError("Refusing to send an empty message to Substrate.")
         if session is None:
             async for chunk in self._chat_stream_for_turn(
                 text=text,
